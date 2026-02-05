@@ -1,0 +1,284 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 用户表（三角色共用）
+model User {
+  id            String   @id @default(cuid())
+  phone         String   @unique
+  password      String
+  name          String?
+  email         String?  @unique
+  role          UserRole
+  companyName   String?  // 企业名称（企业角色）
+  avatar        String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // 关系
+  jobs          Job[]           @relation("CompanyJobs")
+  applications  Application[]   @relation("CandidateApplications")
+  exams         Exam[]
+  examResults   ExamResult[]
+  auditLogs     AuditLog[]
+  resumes       Resume[]
+
+  @@map("users")
+}
+
+enum UserRole {
+  COMPANY   // 企业/人事
+  CANDIDATE // 出题老师
+}
+
+// 简历表
+model Resume {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // 基本信息
+  fullName        String
+  phone           String
+  email           String?
+  gender          String?
+  birthDate       DateTime?
+  education       String?  // 学历
+  workYears       Int?     // 工作年限
+  expectedSalary  String?
+  
+  // 出题老师专用字段
+  teachingYears   Int?     // 教学年限
+  subjects        String[] // 擅长学科
+  specialty       String?  // 专业方向/专长
+  selfIntro       String?  @db.Text // 自我介绍
+  
+  // 文件
+  resumeFileUrl   String?  // 简历PDF
+  idCardUrl       String?  // 身份证
+  diplomaUrl      String?  // 学历证书
+  
+  // 结构化信息
+  skills          String[] // 技能标签
+  workExperience  Json?    // 工作经历JSON
+  projectExperience Json?  // 项目经历JSON
+  
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("resumes")
+}
+
+// 职位表
+model Job {
+  id              String      @id @default(cuid())
+  companyId       String
+  company         User        @relation("CompanyJobs", fields: [companyId], references: [id], onDelete: Cascade)
+  
+  title           String      // 职位名称
+  description     String      @db.Text
+  requirements    String      @db.Text
+  salaryMin       Int?
+  salaryMax       Int?
+  location        String?
+  employmentType  String      // 用工形式：直签/外包/派遣/实习
+  
+  // 流程配置
+  needExam        Boolean     @default(false)
+  needInterview   Boolean     @default(true)
+  needAgent       Boolean     @default(false) // 是否需要代理介入
+  
+  status          JobStatus   @default(OPEN)
+  viewCount       Int         @default(0)
+  
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  // 关系
+  applications    Application[]
+  exams           Exam[]
+
+  @@map("jobs")
+}
+
+enum JobStatus {
+  OPEN      // 招聘中
+  CLOSED    // 已关闭
+  FILLED    // 已招满
+}
+
+// 投递/应聘记录（核心状态机）
+model Application {
+  id              String            @id @default(cuid())
+  jobId           String
+  job             Job               @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  candidateId     String
+  candidate       User              @relation("CandidateApplications", fields: [candidateId], references: [id], onDelete: Cascade)
+  
+  status          ApplicationStatus @default(PENDING)
+  
+  // 简历快照（申请时的简历副本）
+  resumeSnapshot  Json?
+  
+  // 进度信息
+  examScore       Int?
+  interviewNotes  String?           @db.Text
+  rejectionReason String?           @db.Text
+  
+  // 归因信息（防跑单）
+  referralCode    String?           // 推荐码
+  sourceChannel   String?           // 来源渠道
+  
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  // 关系
+  examResults     ExamResult[]
+  onboardingDocs  OnboardingDoc[]
+  statusHistory   StatusHistory[]
+
+  @@map("applications")
+}
+
+enum ApplicationStatus {
+  PENDING           // 待审核
+  SCREENING         // 初筛中
+  EXAM_SCHEDULED    // 待笔试
+  EXAM_COMPLETED    // 笔试完成
+  INTERVIEW_SCHEDULED // 待面试
+  INTERVIEW_COMPLETED // 面试完成
+  OFFER_SENT        // Offer已发
+  OFFER_ACCEPTED    // Offer已接受
+  ONBOARDING        // 入职材料办理中
+  ONBOARDED         // 已入职
+  REJECTED          // 已拒绝
+  WITHDRAWN         // 已撤回
+}
+
+// 状态历史记录
+model StatusHistory {
+  id              String      @id @default(cuid())
+  applicationId   String
+  application     Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  
+  fromStatus      ApplicationStatus?
+  toStatus        ApplicationStatus
+  notes           String?     @db.Text
+  operatorId      String?     // 操作人
+  
+  createdAt       DateTime    @default(now())
+
+  @@map("status_history")
+}
+
+// 试卷/题库
+model Exam {
+  id              String   @id @default(cuid())
+  jobId           String
+  job             Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  createdById     String
+  createdBy       User     @relation(fields: [createdById], references: [id])
+  
+  title           String
+  description     String?  @db.Text
+  duration        Int      // 考试时长（分钟）
+  passingScore    Int      @default(60) // 及格分
+  
+  // 题目（JSON格式存储）
+  questions       Json     // [{id, type, question, options, answer, score}]
+  
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // 关系
+  examResults     ExamResult[]
+
+  @@map("exams")
+}
+
+// 考试结果
+model ExamResult {
+  id              String      @id @default(cuid())
+  applicationId   String
+  application     Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  examId          String
+  exam            Exam        @relation(fields: [examId], references: [id])
+  candidateId     String
+  candidate       User        @relation(fields: [candidateId], references: [id])
+  
+  answers         Json        // 考生答案
+  score           Int         // 总分
+  isPassed        Boolean     @default(false)
+  
+  startedAt       DateTime    @default(now())
+  submittedAt     DateTime?
+  
+  // AI评分（可选）
+  aiAnalysis      Json?       // AI分析结果
+
+  @@map("exam_results")
+}
+
+// 入职材料
+model OnboardingDoc {
+  id              String      @id @default(cuid())
+  applicationId   String
+  application     Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  
+  type            DocType
+  fileUrl         String
+  fileName        String
+  
+  // OCR提取的信息
+  extractedData   Json?
+  
+  status          DocStatus   @default(PENDING)
+  reviewNotes     String?     @db.Text
+  reviewedAt      DateTime?
+  reviewedBy      String?     // 审核人ID
+  
+  uploadedAt      DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@map("onboarding_docs")
+}
+
+enum DocType {
+  ID_CARD           // 身份证
+  DIPLOMA           // 学历证书
+  BANK_CARD         // 银行卡
+  CONTRACT          // 合同
+  HEALTH_CERT       // 健康证
+  OTHER             // 其他
+}
+
+enum DocStatus {
+  PENDING           // 待审核
+  APPROVED          // 已通过
+  REJECTED          // 已驳回
+  RESUBMIT_REQUIRED // 需要重新提交
+}
+
+// 审核日志（防纠纷）
+model AuditLog {
+  id              String   @id @default(cuid())
+  operatorId      String
+  operator        User     @relation(fields: [operatorId], references: [id])
+  
+  action          String   // 操作类型
+  targetType      String   // 目标类型（Job/Application/Doc等）
+  targetId        String   // 目标ID
+  details         Json?    // 详细信息
+  ipAddress       String?
+  
+  createdAt       DateTime @default(now())
+
+  @@map("audit_logs")
+}
